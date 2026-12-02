@@ -1,0 +1,102 @@
+[
+  {
+    "priority_rank": 1,
+    "priority_tier": "P1 - Immediate Action",
+    "priority_index": 75.3,
+    "topic_id": 2,
+    "theme": "Platform Reliability & Latency",
+    "voice_volume": 436,
+    "negative_pct": 31.42,
+    "avg_csat": 2.88,
+    "churn_rate_pct": 22.94,
+    "sla_breach_pct": 43.35,
+    "revenue_at_risk_usd": 27228.8,
+    "owner_team": "Site Reliability & Core Platform Engineering",
+    "recommended_action": "Enforce query caching/timeouts during peak hours, stabilize mobile release gating, and add automated 502 circuit breakers.",
+    "expected_impact": "Improve Enterprise CSAT by +0.6 pts and cut peak-hour outage tickets by 40%.",
+    "evidence_quotes": [
+      "During this cycle the mobile companion app timed out with 502 gateway errors. Multiple stakeholders raised frustration over this.",
+      "Recently the analytics dashboard timed out with 502 gateway errors. Urgent remediation is needed before renewal."
+    ]
+  },
+  {
+    "priority_rank": 2,
+    "priority_tier": "P2 - High Priority",
+    "priority_index": 64.1,
+    "topic_id": 3,
+    "theme": "Billing & Pricing Transparency",
+    "voice_volume": 384,
+    "negative_pct": 26.82,
+    "avg_csat": 3.26,
+    "churn_rate_pct": 17.45,
+    "sla_breach_pct": 31.51,
+    "revenue_at_risk_usd": 26360.19,
+    "owner_team": "Finance Operations & Billing Product",
+    "recommended_action": "Audit invoice reconciliation logic, automate duplicate-charge detection, and simplify tier overage alerts.",
+    "expected_impact": "Reduce billing-related churn by 25-35% and accelerate refund turnaround.",
+    "evidence_quotes": [
+      "Recently the monthly invoice generated an inaccurate tax calculation. Multiple stakeholders raised frustration over this.",
+      "Our team noticed the refund request stalled for three weeks without credit updates. This disrupted our workflow significantly."
+    ]
+  },
+  {
+    "priority_rank": 3,
+    "priority_tier": "P2 - High Priority",
+    "priority_index": 55.4,
+    "topic_id": 1,
+    "theme": "Customer Support & SLA",
+    "voice_volume": 395,
+    "negative_pct": 21.52,
+    "avg_csat": 3.0,
+    "churn_rate_pct": 22.78,
+    "sla_breach_pct": 40.76,
+    "revenue_at_risk_usd": 18056.29,
+    "owner_team": "Customer Support Leadership & Escalation Ops",
+    "recommended_action": "Implement priority SLA routing (<4h for Enterprise/Pro), auto-escalate stalled tickets at 18h, and mandate fix verification before closure.",
+    "expected_impact": "Lower SLA breach rate below 10% and prevent repeat ticket escalations.",
+    "evidence_quotes": [
+      "In daily operations the live chat queue went unanswered for four business days. Multiple stakeholders raised frustration over this.",
+      "In daily operations the escalation engineer sent generic scripted replies without reading logs. Urgent remediation is needed before renewal."
+    ]
+  },
+  {
+    "priority_rank": 4,
+    "priority_tier": "P3 - Planned Optimization",
+    "priority_index": 44.0,
+    "topic_id": 4,
+    "theme": "UX, Onboarding & Exports",
+    "voice_volume": 314,
+    "negative_pct": 21.34,
+    "avg_csat": 3.11,
+    "churn_rate_pct": 19.75,
+    "sla_breach_pct": 36.62,
+    "revenue_at_risk_usd": 13166.92,
+    "owner_team": "Product Design & Frontend Engineering",
+    "recommended_action": "Fix cross-browser CSV export regressions, preserve workspace filter state across tabs, and deploy interactive setup checklists.",
+    "expected_impact": "Shorten analyst time-to-value and lift Day-30 product adoption.",
+    "evidence_quotes": [
+      "During this cycle the role permission screen stalled mid-setup with cryptic error codes. Multiple stakeholders raised frustration over this.",
+      "Our team noticed the dashboard layout broke CSV download controls on Safari browsers. Multiple stakeholders raised frustration over this."
+    ]
+  },
+  {
+    "priority_rank": 5,
+    "priority_tier": "P3 - Planned Optimization",
+    "priority_index": 40.3,
+    "topic_id": 0,
+    "theme": "Account Management & Security",
+    "voice_volume": 257,
+    "negative_pct": 13.23,
+    "avg_csat": 3.18,
+    "churn_rate_pct": 21.4,
+    "sla_breach_pct": 33.46,
+    "revenue_at_risk_usd": 13623.57,
+    "owner_team": "Enterprise Security & Account Success",
+    "recommended_action": "Automate SSO certificate expiry alerts, add granular regional RBAC presets, and streamline SOC2 audit log exports.",
+    "expected_impact": "Eliminate admin lockouts and raise Enterprise renewal confidence.",
+    "evidence_quotes": [
+      "During this cycle the account manager review failed to notify account owners before API key expiry. We are evaluating alternatives if unresolved.",
+      "In daily operations the API token rotation delayed quarterly security audit logs by several days. Multiple stakeholders raised frustration over this."
+    ]
+  }
+]

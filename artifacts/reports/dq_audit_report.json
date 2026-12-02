@@ -1,0 +1,23 @@
+{
+  "initial_row_count": 1840,
+  "final_row_count": 1786,
+  "quarantined_empty_feedback": 14,
+  "duplicates_removed": 40,
+  "invalid_timestamps_fixed": 0,
+  "out_of_range_csat_fixed": 12,
+  "csat_values_imputed": 40,
+  "redactions": {
+    "emails": 13,
+    "phones": 12,
+    "cards": 0,
+    "profanity": 0
+  },
+  "post_cleaning_gates": {
+    "core_completeness_pct": 100.0,
+    "completeness_threshold_pct": 98.0,
+    "completeness_passed": true,
+    "zero_unmasked_emails": true,
+    "zero_unmasked_phones": true,
+    "unique_record_ids": true
+  }
+}

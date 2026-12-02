@@ -1,0 +1,67 @@
+# Python bytecode & caches
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+env/
+
+# Testing & linting caches
+.pytest_cache/
+.coverage
+.coverage.*
+htmlcov/
+.tox/
+.nox/
+.mypy_cache/
+.ruff_cache/
+
+# Jupyter Notebook checkpoints
+.ipynb_checkpoints/
+
+# Streamlit & environment secrets
+.env
+.env.*
+.streamlit/secrets.toml
+
+# Generated runtime binaries & large intermediate data (rebuilt by `python run_pipeline.py`)
+data/processed/*.csv
+data/warehouse/*.db
+data/warehouse/*.sqlite
+data/warehouse/*.sqlite3
+artifacts/models/*.joblib
+artifacts/models/*.pkl
+
+# Logs & temporary files
+*.log
+*.tmp
+*.bak
+
+# IDE & OS metadata
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
+desktop.ini
