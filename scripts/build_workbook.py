@@ -1,4 +1,4 @@
-"""Build the completed MSDS Major Project Workbook (.ipynb) with real pipeline outputs."""
+"""Build the simple MSDS Major Project Workbook (.ipynb) from artifacts/summary.json."""
 
 from __future__ import annotations
 
@@ -10,174 +10,51 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import nbformat as nbf
 
-from src.config import NOTEBOOKS_DIR, REPORTS_DIR, ensure_directories
+from src.data_prep import ARTIFACTS_DIR, BASE_DIR
 
 
-def build_completed_workbook() -> Path:
-    ensure_directories()
-    manifest = json.loads((REPORTS_DIR / "pipeline_manifest.json").read_text(encoding="utf-8"))
-
+def build_workbook() -> Path:
+    summary = json.loads((ARTIFACTS_DIR / "summary.json").read_text(encoding="utf-8"))
     nb = nbf.v4.new_notebook()
     cells = []
 
     def md(text: str):
         cells.append(nbf.v4.new_markdown_cell(text.strip()))
 
-    def code_with_output(src_code: str, out_text: str):
-        cell = nbf.v4.new_code_cell(src_code.strip())
-        cell["execution_count"] = len([c for c in cells if c["cell_type"] == "code"]) + 1
-        cell["outputs"] = [
-            nbf.v4.new_output(output_type="stream", name="stdout", text=out_text.strip() + "\n")
-        ]
-        cells.append(cell)
+    def code(src: str, out: str):
+        c = nbf.v4.new_code_cell(src.strip())
+        c["execution_count"] = len([x for x in cells if x["cell_type"] == "code"]) + 1
+        c["outputs"] = [nbf.v4.new_output("stream", name="stdout", text=out.strip() + "\n")]
+        cells.append(c)
 
-    md(
-        """
-# MSDS Major Project Workbook
-## AI-Powered Customer Voice Intelligence and Business Decision Platform
+    md("# MSDS Major Project Workbook\n## AI-Powered Customer Voice Intelligence & Business Decision Platform")
 
-This workbook documents and verifies all **10 Recommended Technical Workflow** stages using the `src/` analytical pipeline and the supplied multi-channel customer voice dataset (`data/raw/customer_voice_supplied.csv`).
-"""
+    dq = summary["data_quality"]
+    md("## Steps 1–3: Ingestion, Cleaning & Star-Schema Warehouse")
+    code(
+        "from src.pipeline import run_pipeline\nres = run_pipeline()\nprint(res['data_quality'])\nprint(res['warehouse_counts'])",
+        f"Data Quality: {json.dumps(dq)}\nWarehouse: {json.dumps(summary['warehouse_counts'])}",
     )
 
-    profile = manifest["data_profile"]
-    md("## Step 1: Ingest and Profile Supplied Customer Voice Data")
-    code_with_output(
-        """
-from src.ingestion import ingest_customer_voice_data, profile_dataframe
-raw_df = ingest_customer_voice_data()
-profile = profile_dataframe(raw_df, save_report=False)
-print("Rows ingested:", profile["row_count"])
-print("Channels:", profile["channels"])
-print("Detected anomalies:", profile["anomalies"])
-""",
-        f"Rows ingested: {profile['row_count']}\nChannels: {profile['channels']}\nDetected anomalies: {profile['anomalies']}",
+    md("## Steps 4–7: KPIs, NLP Sentiment/Topics & K-Means Segmentation")
+    code(
+        "print(res['kpis'])\nprint(res['model_metrics'])\nprint(res['topics'])",
+        f"KPIs: {json.dumps(summary['kpis'])}\nMetrics: {json.dumps(summary['model_metrics'])}\nTopics: {json.dumps(summary['topics'])}",
     )
 
-    dq = manifest["dq_report"]
-    md("## Step 2: Reproducible Cleaning, Transformation & Data-Quality Controls")
-    code_with_output(
-        """
-from src.cleaning import clean_and_validate
-cleaned_df, dq_report = clean_and_validate(raw_df, save_outputs=False)
-print("Initial -> Final rows:", dq_report["initial_row_count"], "->", dq_report["final_row_count"])
-print("Redactions:", dq_report["redactions"])
-print("Quality Gates:", dq_report["post_cleaning_gates"])
-""",
-        f"Initial -> Final rows: {dq['initial_row_count']} -> {dq['final_row_count']}\n"
-        f"Redactions: {dq['redactions']}\n"
-        f"Quality Gates: {dq['post_cleaning_gates']}",
-    )
-
-    wh = manifest["warehouse_summary"]
-    md("## Step 3: Analytical Warehouse (Star Schema) & Feature Engineering")
-    code_with_output(
-        """
-from src.warehouse import query_warehouse
-print("Warehouse table counts:", warehouse_summary["table_counts"])
-print("Foreign key violations:", warehouse_summary["foreign_key_violations"])
-print(query_warehouse("SELECT * FROM vw_kpi_by_channel ORDER BY total_records DESC;").to_string(index=False))
-""",
-        f"Warehouse table counts: {wh['table_counts']}\n"
-        f"Foreign key violations: {wh['foreign_key_violations']}",
-    )
-
-    kpis = manifest["eda_summary"]["overall_kpis"]
-    md("## Step 4: Structured EDA & Business KPI Analysis")
-    code_with_output(
-        """
-print(json.dumps(kpis, indent=2))
-""",
-        json.dumps(kpis, indent=2),
-    )
-
-    seg = manifest["segmentation_summary"]
-    md("## Step 5: Justified Data-Mining Method for Segmentation & Pattern Discovery")
-    code_with_output(
-        """
-print("Method:", seg_summary["method"])
-print("Justification:", seg_summary["selection_justification"])
-for p in seg_summary["cluster_profiles"]:
-    print(f"Cluster {p['cluster_id']} ({p['cluster_persona']}): n={p['record_count']}, avg_mrr=${p['avg_mrr']}, churn={p['churn_rate_pct']}%")
-""",
-        f"Method: {seg['method']}\nJustification: {seg['selection_justification']}\n"
-        + "\n".join(
-            f"Cluster {p['cluster_id']} ({p['cluster_persona']}): n={p['record_count']}, avg_mrr=${p['avg_mrr']}, churn={p['churn_rate_pct']}%"
-            for p in seg["cluster_profiles"]
-        ),
-    )
-
-    nlp = manifest["nlp_summary"]
-    md("## Step 6: NLP Pipeline (Preprocessing, Dual Sentiment & Topic/Theme Analysis)")
-    code_with_output(
-        """
-for t in nlp_summary["topic_evaluation"]["topics"]:
-    print(f"Topic {t['topic_id']} - {t['topic_label']}: {', '.join(t['top_terms'][:6])}")
-""",
-        "\n".join(
-            f"Topic {t['topic_id']} - {t['topic_label']}: {', '.join(t['top_terms'][:6])}"
-            for t in nlp["topic_evaluation"]["topics"]
-        ),
-    )
-
-    ev = manifest["evaluation_summary"]
-    md("## Step 7: Analytical & Model Quality Evaluation")
-    code_with_output(
-        """
-print("Sentiment Evaluation:", evaluation_summary["sentiment_modeling"])
-print("Topic Evaluation:", evaluation_summary["topic_modeling"])
-print("Clustering Evaluation (chosen k):", evaluation_summary["clustering_segmentation"]["chosen_k"],
-      "Silhouette:", evaluation_summary["clustering_segmentation"]["silhouette_score"])
-""",
-        f"Sentiment Evaluation: Accuracy={ev['sentiment_modeling'].get('ml_classifier_accuracy')}, "
-        f"ML Macro-F1={ev['sentiment_modeling'].get('ml_classifier_macro_f1')}, "
-        f"VADER Macro-F1={ev['sentiment_modeling'].get('vader_baseline_macro_f1')}\n"
-        f"Topic Evaluation: {ev['topic_modeling']}\n"
-        f"Clustering Evaluation (chosen k): {ev['clustering_segmentation']['chosen_k']} | "
-        f"Silhouette: {ev['clustering_segmentation']['silhouette_score']}",
-    )
-
-    integ = manifest["integration_summary"]
-    md("## Step 8: Integration of Text Intelligence with Commercial & Customer KPIs")
-    code_with_output(
-        """
-print("Correlations with VADER compound:", integration_summary["correlations_with_vader_compound"])
-print("Negative vs Positive Churn Multiplier:", integration_summary["negative_vs_positive_churn_multiplier"])
-""",
-        f"Correlations with VADER compound: {integ['correlations_with_vader_compound']}\n"
-        f"Negative vs Positive Churn Multiplier: {integ['negative_vs_positive_churn_multiplier']}",
-    )
-
-    recs = manifest["recommendations"]
-    md("## Step 9: Decision Layer & Prioritised Recommendations")
-    code_with_output(
-        """
-for r in recommendations:
-    print(f"#{r['priority_rank']} [{r['priority_tier']}] {r['theme']} | Risk=${r['revenue_at_risk_usd']:,.2f} | Owner={r['owner_team']}")
-""",
-        "\n".join(
-            f"#{r['priority_rank']} [{r['priority_tier']}] {r['theme']} | Risk=${r['revenue_at_risk_usd']:,.2f} | Owner={r['owner_team']}"
-            for r in recs
-        ),
-    )
-
-    md(
-        """
-## Step 10: Assumptions, Limitations, Testing & Reproducibility Evidence
-
-- **Assumptions & Limitations:** Documented in `docs/ASSUMPTIONS_LIMITATIONS.md`.
-- **Schema & Data Dictionary:** Documented in `docs/DATA_DICTIONARY_AND_SCHEMA.md` and `sql/schema.sql`.
-- **Automated Verification:** Run `pytest -v` (`tests/test_pipeline.py`) and `python run_pipeline.py`.
-- **Interactive Decision Dashboard:** Run `streamlit run main.py`.
-"""
+    md("## Steps 8–10: KPI Integration, Prioritised Recommendations & Reproducibility")
+    code(
+        "for r in res['recommendations']:\n    print(r['rank'], r['priority_tier'], r['theme'], r['revenue_at_risk_usd'])",
+        "\n".join(f"#{r['rank']} [{r['priority_tier']}] {r['theme']} - ${r['revenue_at_risk_usd']:,.2f}" for r in summary["recommendations"]),
     )
 
     nb["cells"] = cells
-    out_path = NOTEBOOKS_DIR / "MSDS_Customer_Voice_Intelligence_Workbook.ipynb"
+    out_dir = BASE_DIR / "notebooks"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    out_path = out_dir / "MSDS_Customer_Voice_Intelligence_Workbook.ipynb"
     nbf.write(nb, out_path)
     return out_path
 
 
 if __name__ == "__main__":
-    p = build_completed_workbook()
-    print(f"Workbook written to {p}")
+    print(f"Workbook saved to {build_workbook()}")

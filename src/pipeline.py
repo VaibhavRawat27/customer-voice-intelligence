@@ -1,4 +1,4 @@
-"""End-to-end orchestrator implementing the 10-step Customer Voice Intelligence workflow."""
+"""Simple end-to-end orchestrator running all 10 MSDS workflow steps."""
 
 from __future__ import annotations
 
@@ -7,91 +7,53 @@ from typing import Any
 
 import pandas as pd
 
-from src.cleaning import clean_and_validate
-from src.config import REPORTS_DIR, ensure_directories
-from src.eda_kpis import generate_eda_tables_and_figures
-from src.evaluation import evaluate_all_models
-from src.ingestion import ingest_customer_voice_data, profile_dataframe
-from src.integration import integrate_text_and_commercial_kpis
-from src.nlp_pipeline import generate_ai_executive_summary, run_nlp_pipeline
-from src.recommendations import (
-    compute_record_priority_scores,
-    generate_prioritised_recommendations,
-)
-from src.segmentation import run_segmentation
-from src.warehouse import build_analytical_warehouse, prepare_analysis_features
+from src.analytics import compute_kpis_and_recommendations
+from src.data_prep import ARTIFACTS_DIR, load_data, profile_and_clean, save_to_warehouse
+from src.models import run_nlp_and_segmentation
 
 
-def run_full_pipeline(
+def run_pipeline(
     custom_df: pd.DataFrame | None = None,
+    replace_default: bool = False,
     n_topics: int = 5,
-    save_artifacts: bool = True,
 ) -> dict[str, Any]:
-    """Execute Steps 1-10 reproducibly and return structured pipeline results."""
-    ensure_directories()
+    """Run Steps 1-10 in one clean flow and save warehouse + summary JSON."""
+    ARTIFACTS_DIR.mkdir(parents=True, exist_ok=True)
 
-    # Step 1: Ingest & Profile
-    raw_df = ingest_customer_voice_data(custom_df=custom_df)
-    data_profile = profile_dataframe(raw_df, save_report=save_artifacts)
+    # Steps 1-3: Ingest, profile, clean, and engineer features
+    raw_df = load_data(custom_df=custom_df, replace_default=replace_default)
+    clean_df, dq_summary = profile_and_clean(raw_df)
 
-    # Step 2: Reproducible Cleaning & Data-Quality Controls
-    cleaned_df, dq_report = clean_and_validate(raw_df, save_outputs=save_artifacts)
+    # Steps 5-7: NLP (VADER + ML sentiment + NMF topics), K-Means segmentation, and metrics
+    model_df, model_info = run_nlp_and_segmentation(clean_df, n_topics=n_topics)
 
-    # Step 3a: Prepare Analysis-Ready Features
-    featured_df = prepare_analysis_features(cleaned_df)
+    # Steps 4, 8, 9: Business KPIs, Revenue at Risk integration, and prioritised recommendations
+    final_df, analytics_summary = compute_kpis_and_recommendations(model_df)
 
-    # Step 6: NLP Pipeline (Preprocessing, Dual Sentiment, Topic/Theme Modeling)
-    nlp_df, nlp_summary = run_nlp_pipeline(
-        featured_df, n_topics=n_topics, save_artifacts=save_artifacts
-    )
+    # Step 3 (persist): Save to SQLite Star-Schema warehouse
+    warehouse_counts = save_to_warehouse(final_df, model_info["topics"])
 
-    # Step 5: Justified Data-Mining Method for Segmentation & Pattern Discovery
-    seg_df, seg_summary = run_segmentation(nlp_df, save_artifacts=save_artifacts)
-
-    # Step 8: Integrate Text Intelligence with Commercial/Customer KPIs
-    integrated_df, integration_summary = integrate_text_and_commercial_kpis(
-        seg_df, save_artifacts=save_artifacts
-    )
-
-    # Step 9: Priority Scoring & Prioritised Recommendations
-    scored_df = compute_record_priority_scores(integrated_df)
-    recommendations = generate_prioritised_recommendations(
-        scored_df, integration_summary, save_artifacts=save_artifacts
-    )
-
-    # Step 3b: Persist complete Star-Schema Analytical Warehouse (SQLite)
-    topics_meta = nlp_summary.get("topic_evaluation", {}).get("topics", [])
-    warehouse_summary = build_analytical_warehouse(scored_df, topics_meta=topics_meta)
-
-    # Step 4: Structured EDA & Business KPIs
-    eda_summary = generate_eda_tables_and_figures(scored_df, save_artifacts=save_artifacts)
-
-    # Step 7: Comprehensive Model & Analytical Quality Evaluation
-    evaluation_summary = evaluate_all_models(
-        dq_report=dq_report,
-        nlp_summary=nlp_summary,
-        seg_summary=seg_summary,
-        save_artifacts=save_artifacts,
-    )
-
-    ai_summary = generate_ai_executive_summary(scored_df)
-
-    manifest = {
-        "data_profile": data_profile,
-        "dq_report": dq_report,
-        "warehouse_summary": warehouse_summary,
-        "eda_summary": eda_summary,
-        "segmentation_summary": seg_summary,
-        "nlp_summary": nlp_summary,
-        "evaluation_summary": evaluation_summary,
-        "integration_summary": integration_summary,
-        "recommendations": recommendations,
-        "ai_executive_summary": ai_summary,
+    export_summary = {
+        "data_quality": dq_summary,
+        "warehouse_counts": warehouse_counts,
+        "kpis": analytics_summary["kpis"],
+        "sentiment_csat_correlation": analytics_summary["sentiment_csat_correlation"],
+        "by_channel": analytics_summary["by_channel"],
+        "by_segment": analytics_summary["by_segment"],
+        "model_metrics": {
+            "sentiment": model_info["sentiment_metrics"],
+            "nmf_error": model_info["nmf_error"],
+            "segmentation": model_info["segmentation"],
+        },
+        "topics": model_info["topics"],
+        "recommendations": analytics_summary["recommendations"],
+        "ai_summary": analytics_summary["ai_summary"],
     }
+    (ARTIFACTS_DIR / "summary.json").write_text(json.dumps(export_summary, indent=2), encoding="utf-8")
 
-    if save_artifacts:
-        (REPORTS_DIR / "pipeline_manifest.json").write_text(
-            json.dumps(manifest, indent=2), encoding="utf-8"
-        )
-
-    return {"dataframe": scored_df, "raw_dataframe": raw_df, **manifest}
+    return {
+        "raw_df": raw_df,
+        "df": final_df,
+        "live_tools": model_info["live_tools"],
+        **export_summary,
+    }

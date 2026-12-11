@@ -1,466 +1,303 @@
-"""AI-Powered Customer Voice Intelligence and Business Decision Platform (Streamlit App)."""
+"""Simple 4-Tab Streamlit Dashboard for the Customer Voice Intelligence Platform."""
 
 from __future__ import annotations
 
-import json
-from pathlib import Path
+import io
 
-import joblib
 import pandas as pd
 import plotly.express as px
 import streamlit as st
 
-from src.cleaning import normalize_text_surface, redact_pii_and_profanity
-from src.config import DOCS_DIR, FIGURES_DIR, MODELS_DIR, WAREHOUSE_DB_PATH
-from src.nlp_pipeline import (
-    _ensure_nltk_resources,
-    _strip_topic_filler,
-    preprocess_text,
-    score_vader_sentiment,
-)
-from src.pipeline import run_full_pipeline
-from src.warehouse import query_warehouse
+from src.data_prep import WAREHOUSE_DB, mask_pii_and_profanity, query_warehouse
+from src.models import preprocess_text, score_vader
+from src.pipeline import run_pipeline
 
-st.set_page_config(
-    page_title="AI Customer Voice Intelligence & Decision Platform",
-    page_icon="🎯",
-    layout="wide",
-)
+st.set_page_config(page_title="Customer Voice Intelligence", page_icon="🎯", layout="wide")
+
+GLOSSARY = {
+    "Avg Sentiment": "Average mood of all feedback from 0 to 5 (0 = very angry, 2.5 = neutral, 5 = very happy).",
+    "Avg CSAT": "Customer Satisfaction score (1 to 5) that customers gave after using the product or support.",
+    "Churn Rate": "Percentage of customers who cancelled or stopped using the service.",
+    "Revenue at Risk": "Monthly money (in USD) coming from unhappy or delayed customers who might leave soon.",
+    "Prioritised Recommendations": "Issues ranked from most urgent (High) to least urgent (Low) using lost revenue risk, churn, and complaint count.",
+    "VADER Score": "A dictionary-based mood checker that scores how positive or negative a sentence sounds from 0 to 5.",
+    "ML Sentiment": "A Machine Learning model (TF-IDF + Logistic Regression) trained on past feedback to predict Positive, Neutral, or Negative mood.",
+    "NMF Topics": "Non-negative Matrix Factorization — automatically finds main themes (like Billing or Support) by grouping words that appear together.",
+    "ML Accuracy": "Out of 100 test messages, how many the Machine Learning model got completely right.",
+    "ML Macro-F1": "A fair accuracy score (0 to 1) that treats Positive, Neutral, and Negative equally (1.0 is perfect).",
+    "K-Means & Silhouette": "K-Means groups similar customers together. Silhouette (-1 to +1) shows how clearly separated those groups are (higher = clearer groups).",
+    "2D PCA": "Principal Component Analysis — squashes many customer numbers into 2 coordinates (X and Y) so we can draw the customer groups on a flat chart.",
+    "PII Masked": "Personally Identifiable Information (emails, phone numbers, bad words) automatically hidden to protect privacy.",
+    "Completeness": "Percentage of required columns (ID, feedback text, CSAT) that are filled in and not blank.",
+    "SLA Breach": "Service-Level Agreement breach — means a support ticket took longer than 24 hours to fix.",
+    "Star-Schema Warehouse": "A clean database layout with one main table (`fact_feedback`) connected to lookup tables (`dim_customer`, `dim_channel`, `dim_topic`).",
+    "Net Votes": "Community upvotes minus downvotes (`upvotes - downvotes`). Positive means others strongly agreed.",
+}
 
 
-@st.cache_data(show_spinner="Running 10-step Customer Voice Intelligence pipeline...")
-def load_or_run_pipeline(n_topics: int, custom_records_json: str | None = None):
-    custom_df = pd.read_json(custom_records_json) if custom_records_json else None
-    return run_full_pipeline(
-        custom_df=custom_df,
-        n_topics=n_topics,
-        save_artifacts=True,
-    )
+def header_with_info(title: str, term_key: str) -> None:
+    """Display a subheader with a clickable info icon explaining the term simply."""
+    c_title, c_info = st.columns([0.92, 0.08])
+    c_title.subheader(title)
+    with c_info:
+        with st.popover("ℹ️"):
+            st.markdown(f"**What does '{term_key}' mean?**")
+            st.write(GLOSSARY[term_key])
 
 
-def _render_kpi_row(kpis: dict) -> None:
-    c1, c2, c3, c4, c5, c6 = st.columns(6)
-    c1.metric("Voice Records", f"{kpis.get('total_voice_records', 0):,}")
-    c2.metric("Avg Sentiment", f"{kpis.get('avg_sentiment_5pt', 0):.2f} / 5")
-    c3.metric("Avg CSAT", f"{kpis.get('avg_csat', 0):.2f} / 5")
-    c4.metric("Net Sentiment", f"{kpis.get('net_sentiment_score', 0):+.1f}%")
-    c5.metric("Churn Rate", f"{kpis.get('churn_rate_pct', 0):.1f}%")
-    c6.metric("Revenue at Risk", f"${kpis.get('revenue_at_risk_usd', 0):,.0f}")
+def metric_with_info(col, label: str, value: str | int | float, term_key: str) -> None:
+    """Display a metric card with a clickable info icon right below it."""
+    with col:
+        st.metric(label, value, help=GLOSSARY[term_key])
+        with st.popover(f"ℹ️ {label}"):
+            st.write(GLOSSARY[term_key])
+
+
+@st.cache_data(show_spinner="Running Customer Voice Intelligence pipeline...")
+def load_results(uploaded_bytes: bytes | None = None, replace_default: bool = True):
+    custom_df = pd.read_csv(io.BytesIO(uploaded_bytes)) if uploaded_bytes else None
+    return run_pipeline(custom_df=custom_df, replace_default=replace_default, n_topics=5)
 
 
 def main() -> None:
-    st.sidebar.title("🎯 Customer Voice Platform")
-    st.sidebar.caption("MSDS Major Project | 10-Step Analytical Workflow")
+    st.title("Customer Voice Intelligence & Decision Platform")
+    st.caption("MSDS Major Project | Click any ℹ️ icon next to a term to see what it means in simple words.")
 
-    page = st.sidebar.radio(
-        "Navigate Module",
-        [
-            "🎯 Executive Decision Layer",
-            "📥 Ingestion & Data Quality",
-            "🗄️ Analytical Warehouse & SQL",
-            "📊 EDA & Business KPIs",
-            "🧩 Segmentation & Patterns",
-            "🧠 NLP: Sentiment & Topics",
-            "📏 Model Evaluation & Docs",
-        ],
-    )
-
-    st.sidebar.markdown("---")
-    st.sidebar.subheader("Pipeline Configuration")
-    n_topics = st.sidebar.slider("NMF/LDA Topic Count", min_value=3, max_value=8, value=5)
-    uploaded_sidebar = st.sidebar.file_uploader(
-        "Optional Extra Customer Voice CSV",
-        type=["csv"],
-        help="Optionally append custom feedback rows (requires `feedback_text` or `feedback`).",
-    )
-    custom_json = None
-    if uploaded_sidebar is not None:
-        custom_json = pd.read_csv(uploaded_sidebar).to_json()
-
-    if st.sidebar.button("🔄 Re-run Pipeline", width="stretch"):
-        st.cache_data.clear()
-
-    results = load_or_run_pipeline(n_topics, custom_json)
-    df: pd.DataFrame = results["dataframe"]
-    kpis: dict = results["eda_summary"]["overall_kpis"]
-
-    st.title("🎯 AI-Powered Customer Voice Intelligence & Business Decision Platform")
-    st.caption(
-        "End-to-end ingestion, data-quality controls, Star-Schema warehouse, K-Means segmentation, "
-        "NLP sentiment & topic modeling, KPI integration, and prioritised decision recommendations."
-    )
-
-    # ── 1. Executive Decision Layer ─────────────────────────────────────────
-    if page == "🎯 Executive Decision Layer":
-        _render_kpi_row(kpis)
-        st.markdown("---")
-
-        st.subheader("🧠 AI Executive Voice Summary")
-        st.info(results["ai_executive_summary"])
-
-        st.subheader("🚀 Prioritised Business Recommendations (Step 9)")
-        recs = results["recommendations"]
-        if recs:
-            rec_df = pd.DataFrame(recs)
-            display_cols = [
-                "priority_rank",
-                "priority_tier",
-                "priority_index",
-                "theme",
-                "voice_volume",
-                "negative_pct",
-                "avg_csat",
-                "churn_rate_pct",
-                "revenue_at_risk_usd",
-                "owner_team",
-            ]
-            st.dataframe(rec_df[display_cols], width="stretch", hide_index=True)
-
-            st.download_button(
-                "📥 Download Prioritised Recommendations (JSON)",
-                data=json.dumps(recs, indent=2),
-                file_name="prioritised_recommendations.json",
-                mime="application/json",
-            )
-
-            for rec in recs:
-                with st.expander(
-                    f"#{rec['priority_rank']} [{rec['priority_tier']}] {rec['theme']} — "
-                    f"Priority {rec['priority_index']}/100 | Risk ${rec['revenue_at_risk_usd']:,.0f}",
-                    expanded=(rec["priority_rank"] <= 2),
-                ):
-                    c1, c2 = st.columns([2, 1])
-                    with c1:
-                        st.markdown(f"**Owner Team:** {rec['owner_team']}")
-                        st.markdown(f"**Recommended Action:** {rec['recommended_action']}")
-                        st.markdown(f"**Expected Business Impact:** {rec['expected_impact']}")
-                    with c2:
-                        st.metric("Negative Voice %", f"{rec['negative_pct']:.1f}%")
-                        st.metric("Topic Churn Rate", f"{rec['churn_rate_pct']:.1f}%")
-                        st.metric("SLA Breach %", f"{rec['sla_breach_pct']:.1f}%")
-                    if rec["evidence_quotes"]:
-                        st.markdown("**Top Priority Customer Quotes:**")
-                        for q in rec["evidence_quotes"]:
-                            st.markdown(f"> _{q}_")
-
-        st.subheader("🔥 Highest-Urgency Individual Records (Triage Queue)")
-        top_records = df.sort_values("priority_score", ascending=False).head(15)[
-            [
-                "record_id",
-                "priority_tier",
-                "priority_score",
-                "customer_tier",
-                "channel",
-                "topic_label",
-                "vader_label",
-                "csat_score",
-                "monthly_revenue_usd",
-                "cleaned_feedback",
-            ]
-        ]
-        st.dataframe(top_records, width="stretch", hide_index=True)
-
-    # ── 2. Ingestion & Data Quality ─────────────────────────────────────────
-    elif page == "📥 Ingestion & Data Quality":
-        profile = results["data_profile"]
-        dq = results["dq_report"]
-
-        st.subheader("Step 1: Raw Data Profiling")
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("Raw Rows Ingested", f"{profile['row_count']:,}")
-        c2.metric("Empty Feedback Rows", profile["anomalies"]["empty_or_missing_feedback"])
-        c3.metric("Exact Duplicate Rows", profile["anomalies"]["exact_duplicate_rows"])
-        c4.metric(
-            "PII Detections (Email/Phone)",
-            profile["anomalies"]["pii_email_detections"] + profile["anomalies"]["pii_phone_detections"],
+    col_up, col_mode = st.columns([3, 2])
+    with col_up:
+        uploaded = st.file_uploader(
+            "Optional: Upload customer voice CSV (`feedback`, `feedback_text`, or `cleaned_feedback`)",
+            type=["csv"],
+        )
+    with col_mode:
+        upload_mode = st.radio(
+            "When a CSV is uploaded:",
+            ["Analyze Uploaded CSV Only", "Merge with Built-in Dataset"],
+            horizontal=True,
         )
 
-        col_a, col_b = st.columns(2)
-        with col_a:
-            st.markdown("**Source & Channel Breakdown**")
-            st.json({"sources": profile["sources"], "channels": profile["channels"]})
-            st.markdown("**Missingness by Column**")
-            miss_df = pd.DataFrame.from_dict(profile["missing_by_column"], orient="index").reset_index()
-            miss_df.columns = ["column", "missing_count", "missing_pct"]
-            st.dataframe(miss_df, width="stretch", hide_index=True)
+    uploaded_bytes = uploaded.getvalue() if uploaded is not None else None
+    replace_default = upload_mode == "Analyze Uploaded CSV Only"
 
-        with col_b:
-            st.markdown("**Step 2: Data-Quality Controls & Audit Ledger**")
-            st.json(dq)
-            gates = dq["post_cleaning_gates"]
-            if all(
-                [
-                    gates["completeness_passed"],
-                    gates["zero_unmasked_emails"],
-                    gates["zero_unmasked_phones"],
-                    gates["unique_record_ids"],
-                ]
-            ):
-                st.success("✅ All Post-Cleaning Data-Quality Gates PASSED.")
-            else:
-                st.error("❌ One or more Data-Quality Gates failed.")
+    try:
+        res = load_results(uploaded_bytes, replace_default)
+    except Exception as exc:
+        st.error(f"Could not process uploaded CSV: {exc}")
+        return
 
-        st.subheader("Cleaned Dataset Preview & Export")
+    raw_df: pd.DataFrame = res["raw_df"]
+    df: pd.DataFrame = res["df"]
+    kpis = res["kpis"]
+
+    tab1, tab2, tab3, tab4 = st.tabs(
+        [
+            "📊 Overview & Recommendations",
+            "🧠 Sentiment, Topics & Segments",
+            "🧹 Data Quality & Warehouse",
+            "📘 Project Guide",
+        ]
+    )
+
+    # ── Tab 1: Overview, KPIs, Recommendations & Active Data Table ──────────
+    with tab1:
+        c1, c2, c3, c4, c5 = st.columns(5)
+        c1.metric("Total Voices", f"{kpis['total_records']:,}")
+        metric_with_info(c2, "Avg Sentiment", f"{kpis['avg_sentiment_5pt']} / 5", "Avg Sentiment")
+        metric_with_info(c3, "Avg CSAT", f"{kpis['avg_csat']} / 5", "Avg CSAT")
+        metric_with_info(c4, "Churn Rate", f"{kpis['churn_rate_pct']}%", "Churn Rate")
+        metric_with_info(c5, "Revenue at Risk", f"${kpis['revenue_at_risk_usd']:,.0f}", "Revenue at Risk")
+
+        st.info(res["ai_summary"])
+
+        col1, col2 = st.columns(2)
+        with col1:
+            sent_counts = df["sentiment_label"].value_counts().reset_index()
+            sent_counts.columns = ["Sentiment", "Count"]
+            st.plotly_chart(
+                px.pie(
+                    sent_counts,
+                    names="Sentiment",
+                    values="Count",
+                    color="Sentiment",
+                    color_discrete_map={"Positive": "#2ca02c", "Neutral": "#7f7f7f", "Negative": "#d62728"},
+                    title="Sentiment Distribution",
+                ),
+                width="stretch",
+            )
+        with col2:
+            rec_df = pd.DataFrame(res["recommendations"])
+            st.plotly_chart(
+                px.bar(
+                    rec_df,
+                    x="revenue_at_risk_usd",
+                    y="theme",
+                    orientation="h",
+                    color="priority_tier",
+                    title="Revenue at Risk by Theme",
+                ),
+                width="stretch",
+            )
+
+        header_with_info("🚀 Prioritised Business Recommendations", "Prioritised Recommendations")
         st.dataframe(
-            df[
-                [
-                    "record_id",
-                    "customer_id",
-                    "timestamp",
-                    "channel",
-                    "product_area",
-                    "csat_score",
-                    "dq_status",
-                    "cleaned_feedback",
-                ]
-            ].head(25),
+            rec_df[["rank", "priority_tier", "theme", "negative_pct", "churn_pct", "revenue_at_risk_usd", "owner", "action"]],
             width="stretch",
             hide_index=True,
         )
-        st.download_button(
-            "📥 Download Cleaned Dataset (CSV)",
-            data=df.to_csv(index=False).encode("utf-8"),
-            file_name="cleaned_customer_voice.csv",
-            mime="text/csv",
+
+        for rec in res["recommendations"][:3]:
+            with st.expander(f"#{rec['rank']} [{rec['priority_tier']}] {rec['theme']} — ${rec['revenue_at_risk_usd']:,.0f} at risk"):
+                st.write(f"**Owner:** {rec['owner']}")
+                st.write(f"**Action:** {rec['action']}")
+                st.caption(f"Example voice: \"{rec['sample_quote']}\"")
+
+        st.subheader("📋 Processed Customer Voice Data Table")
+        f1, f2 = st.columns(2)
+        sent_filter = f1.multiselect(
+            "Filter by Sentiment",
+            options=["Negative", "Neutral", "Positive"],
+            default=["Negative", "Neutral", "Positive"],
+        )
+        topic_options = sorted(df["topic_label"].unique().tolist())
+        topic_filter = f2.multiselect("Filter by Topic", options=topic_options, default=topic_options)
+
+        filtered_df = df[df["sentiment_label"].isin(sent_filter) & df["topic_label"].isin(topic_filter)]
+        display_cols = [
+            "record_id",
+            "customer_id",
+            "channel",
+            "product_area",
+            "cleaned_feedback",
+            "vader_score_5pt",
+            "sentiment_label",
+            "ml_sentiment_label",
+            "topic_label",
+            "segment_name",
+            "csat_score",
+            "revenue_at_risk_usd",
+            "priority_score",
+        ]
+        st.caption(f"Showing {len(filtered_df):,} of {len(df):,} processed records")
+        st.dataframe(
+            filtered_df[display_cols].sort_values("priority_score", ascending=False),
+            width="stretch",
+            hide_index=True,
         )
 
-    # ── 3. Analytical Warehouse & SQL ───────────────────────────────────────
-    elif page == "🗄️ Analytical Warehouse & SQL":
-        wh = results["warehouse_summary"]
-        st.subheader("Step 3: SQLite Star-Schema Analytical Warehouse")
-        c1, c2, c3 = st.columns(3)
-        c1.metric("Warehouse Path", Path(wh["database_path"]).name)
-        c2.metric("Fact Records", f"{wh['table_counts']['fact_customer_voice']:,}")
-        c3.metric("FK Violations", wh["foreign_key_violations"])
-
-        st.markdown("**Dimension & Fact Table Row Counts**")
-        counts_df = pd.DataFrame(
-            [{"table_name": k, "row_count": v} for k, v in wh["table_counts"].items()]
+    # ── Tab 2: NLP Sentiment, Topics, Segments & Model Quality ──────────────
+    with tab2:
+        st.subheader("Test Live Feedback")
+        user_text = st.text_input(
+            "Enter any customer comment:",
+            "Dashboard froze during peak hours and support ticket had no reply. Contact user@test.com",
         )
-        st.dataframe(counts_df, width="stretch", hide_index=True)
+        if st.button("Analyze Comment"):
+            tools = res["live_tools"]
+            masked, redactions = mask_pii_and_profanity(user_text)
+            _, s5, v_lbl = score_vader([masked], tools["sia"])
+            ml_lbl = tools["clf"].predict([masked])[0] if tools["clf"] is not None else v_lbl[0]
+            toks = preprocess_text(masked, tools["sw"], tools["lem"])
+            tid = int(tools["nmf"].transform(tools["vec"].transform([toks or "feedback"])).argmax(axis=1)[0])
+            topic_name = tools["topics"][tid]["topic_label"]
 
-        st.subheader("Interactive Warehouse SQL Explorer")
-        preset_queries = {
-            "KPIs by Topic (vw_kpi_by_topic)": "SELECT * FROM vw_kpi_by_topic ORDER BY revenue_at_risk_usd DESC;",
-            "KPIs by Channel (vw_kpi_by_channel)": "SELECT * FROM vw_kpi_by_channel ORDER BY total_records DESC;",
-            "KPIs by Segment (vw_kpi_by_segment)": "SELECT * FROM vw_kpi_by_segment ORDER BY revenue_at_risk_usd DESC;",
-            "Top 15 P1 Critical Records": (
-                "SELECT f.record_id, c.customer_tier, p.product_area, t.topic_label, "
-                "f.csat_score, f.revenue_at_risk_usd, f.priority_score, f.cleaned_feedback "
-                "FROM fact_customer_voice f "
-                "JOIN dim_customer c ON f.customer_key = c.customer_key "
-                "JOIN dim_product p ON f.product_key = p.product_key "
-                "LEFT JOIN dim_topic t ON f.topic_key = t.topic_key "
-                "ORDER BY f.priority_score DESC LIMIT 15;"
-            ),
-        }
-        chosen_sql_name = st.selectbox("Select Prebuilt Analytical Query", list(preset_queries.keys()))
-        sql_text = st.text_area("SQL Query (Read-Only)", value=preset_queries[chosen_sql_name], height=110)
-        if st.button("Execute SQL Query"):
+            m1, m2, m3, m4 = st.columns(4)
+            metric_with_info(m1, "VADER Score", f"{s5[0]} / 5 ({v_lbl[0]})", "VADER Score")
+            metric_with_info(m2, "ML Sentiment", str(ml_lbl), "ML Sentiment")
+            metric_with_info(m3, "Topic", topic_name, "NMF Topics")
+            metric_with_info(m4, "PII Masked", redactions, "PII Masked")
+            st.caption(f"Cleaned text: `{masked}`")
+
+        st.markdown("---")
+        c_left, c_right = st.columns(2)
+        with c_left:
+            header_with_info("Discovered Topics (NMF)", "NMF Topics")
+            st.dataframe(pd.DataFrame(res["topics"]), width="stretch", hide_index=True)
+
+            st.subheader("Model Quality Metrics")
+            sent_m = res["model_metrics"]["sentiment"]
+            seg_m = res["model_metrics"]["segmentation"]
+            q1, q2, q3 = st.columns(3)
+            metric_with_info(q1, "ML Accuracy", f"{sent_m.get('ml_accuracy', 0):.3f}", "ML Accuracy")
+            metric_with_info(q2, "ML Macro-F1", f"{sent_m.get('ml_macro_f1', 0):.3f}", "ML Macro-F1")
+            metric_with_info(q3, f"Silhouette (k={seg_m['chosen_k']})", f"{seg_m['silhouette_score']:.3f}", "K-Means & Silhouette")
+
+        with c_right:
+            header_with_info("Customer Segments (K-Means + 2D PCA)", "2D PCA")
+            st.plotly_chart(
+                px.scatter(
+                    df,
+                    x="pca_1",
+                    y="pca_2",
+                    color="segment_name",
+                    hover_data=["customer_tier", "csat_score", "sentiment_label"],
+                    title="Customer Segments (2D PCA)",
+                ),
+                width="stretch",
+            )
+            st.dataframe(pd.DataFrame(res["by_segment"]), width="stretch", hide_index=True)
+
+    # ── Tab 3: Data Quality, Before/After Data Tables & Warehouse ───────────
+    with tab3:
+        dq = res["data_quality"]
+        st.subheader("Data Quality Summary (Steps 1 & 2)")
+        d1, d2, d3, d4, d5 = st.columns(5)
+        d1.metric("Raw Rows", dq["raw_rows"])
+        d2.metric("Clean Rows", dq["clean_rows"])
+        d3.metric("Duplicates Removed", dq["duplicate_rows"])
+        metric_with_info(d4, "PII Masked", dq["pii_items_masked"], "PII Masked")
+        metric_with_info(d5, "Completeness", f"{dq['completeness_pct']}%", "Completeness")
+
+        t_raw, t_clean = st.columns(2)
+        with t_raw:
+            st.subheader("Raw Input Data Table (Before Cleaning)")
+            raw_cols = [c for c in ["record_id", "customer_id", "channel", "csat_score", "feedback_text"] if c in raw_df.columns]
+            st.dataframe(raw_df[raw_cols].head(50), width="stretch", hide_index=True)
+        with t_clean:
+            header_with_info("Cleaned & Engineered Data Table", "SLA Breach")
+            clean_cols = ["record_id", "customer_id", "csat_score", "word_count", "net_votes", "sla_breach", "cleaned_feedback"]
+            st.dataframe(df[clean_cols].head(50), width="stretch", hide_index=True)
+            with st.popover("ℹ️ What is `net_votes`?"):
+                st.write(GLOSSARY["Net Votes"])
+
+        header_with_info("SQLite Star-Schema Warehouse (`data/warehouse.db`)", "Star-Schema Warehouse")
+        st.write("Table row counts:", res["warehouse_counts"])
+
+        sql = st.text_input(
+            "Run SQL Query:",
+            "SELECT product_area, COUNT(*) AS records, ROUND(AVG(csat_score),2) AS avg_csat, ROUND(SUM(revenue_at_risk_usd),2) AS risk_usd FROM fact_feedback GROUP BY product_area ORDER BY risk_usd DESC;",
+        )
+        if st.button("Run Query"):
             try:
-                qdf = query_warehouse(sql_text, WAREHOUSE_DB_PATH)
-                st.dataframe(qdf, width="stretch", hide_index=True)
+                st.dataframe(query_warehouse(sql, WAREHOUSE_DB), width="stretch", hide_index=True)
             except Exception as exc:
                 st.error(f"SQL Error: {exc}")
 
-    # ── 4. EDA & Business KPIs ──────────────────────────────────────────────
-    elif page == "📊 EDA & Business KPIs":
-        _render_kpi_row(kpis)
-        st.markdown("---")
-        eda = results["eda_summary"]
-
-        col1, col2 = st.columns(2)
-        with col1:
-            sent_counts = df["vader_label"].value_counts().reset_index()
-            sent_counts.columns = ["Sentiment", "Count"]
-            fig = px.pie(
-                sent_counts,
-                names="Sentiment",
-                values="Count",
-                color="Sentiment",
-                color_discrete_map={"Positive": "#2ca02c", "Neutral": "#7f7f7f", "Negative": "#d62728"},
-                title="Sentiment Split",
-            )
-            st.plotly_chart(fig, width="stretch")
-
-        with col2:
-            prod_df = pd.DataFrame(eda["by_product_area"])
-            fig2 = px.bar(
-                prod_df,
-                x="product_area",
-                y=["avg_csat", "avg_sentiment_5pt"],
-                barmode="group",
-                title="Product Area: Avg CSAT vs. Avg Sentiment (0-5)",
-            )
-            st.plotly_chart(fig2, width="stretch")
-
-        col3, col4 = st.columns(2)
-        with col3:
-            trend_df = pd.DataFrame(eda["monthly_trend"])
-            fig3 = px.line(
-                trend_df,
-                x="month_name",
-                y=["avg_sentiment_5pt", "avg_csat"],
-                markers=True,
-                title="Monthly Sentiment & CSAT Trend",
-            )
-            st.plotly_chart(fig3, width="stretch")
-
-        with col4:
-            st.markdown("**Channel Performance Breakdown**")
-            st.dataframe(pd.DataFrame(eda["by_channel"]), width="stretch", hide_index=True)
-            st.markdown("**Customer Tier Breakdown**")
-            st.dataframe(pd.DataFrame(eda["by_customer_tier"]), width="stretch", hide_index=True)
-
-    # ── 5. Segmentation & Patterns ──────────────────────────────────────────
-    elif page == "🧩 Segmentation & Patterns":
-        seg = results["segmentation_summary"]
-        st.subheader("Step 5: Justified K-Means Segmentation & Pattern Discovery")
-        st.info(seg["selection_justification"])
-
-        col1, col2 = st.columns(2)
-        with col1:
-            k_df = pd.DataFrame(seg["k_evaluation_table"])
-            fig_sil = px.line(
-                k_df,
-                x="k",
-                y="silhouette_score",
-                markers=True,
-                title="Silhouette Score across k = 2..8",
-            )
-            st.plotly_chart(fig_sil, width="stretch")
-            st.dataframe(k_df, width="stretch", hide_index=True)
-
-        with col2:
-            fig_pca = px.scatter(
-                df.sample(min(1200, len(df)), random_state=42),
-                x="pca_1",
-                y="pca_2",
-                color="cluster_persona",
-                hover_data=["customer_tier", "product_area", "csat_score", "vader_label"],
-                title="Customer Voice Segments (2D PCA Projection)",
-            )
-            st.plotly_chart(fig_pca, width="stretch")
-
-        st.subheader("Discovered Segment Personas")
-        st.dataframe(pd.DataFrame(seg["cluster_profiles"]), width="stretch", hide_index=True)
-
-        st.subheader("High-Lift Risk & Churn Co-occurrence Patterns")
-        if seg["top_risk_patterns"]:
-            st.dataframe(pd.DataFrame(seg["top_risk_patterns"]), width="stretch", hide_index=True)
-        else:
-            st.info("No patterns exceeded the lift threshold for the current dataset.")
-
-    # ── 6. NLP: Sentiment & Topics ──────────────────────────────────────────
-    elif page == "🧠 NLP: Sentiment & Topics":
-        nlp = results["nlp_summary"]
-        st.subheader("Step 6: Live NLP Text Scorer (PII Masking + Sentiment + Topic)")
-        sample_input = st.text_area(
-            "Test any customer review or ticket:",
-            value="Dashboard freezes during peak hours and support ticket sat unanswered for 3 days. Call 9876543210.",
+    # ── Tab 4: Simple 10-Step Guide & Plain-English Glossary ──────────────────
+    with tab4:
+        st.subheader("MSDS Major Project: 10-Step Workflow")
+        st.markdown(
+            """
+| Step | Requirement | Implemented In |
+|---|---|---|
+| 1 | Ingest & profile customer voice data | `src/data_prep.py` (`load_data`, `profile_and_clean`) |
+| 2 | Cleaning & data-quality controls | `src/data_prep.py` (HTML strip, dedupe, PII mask, CSAT impute) |
+| 3 | Analytical warehouse & features | `sql/schema.sql` + `src/data_prep.py` (`save_to_warehouse`) |
+| 4 | Structured EDA & business KPIs | `src/analytics.py` (`compute_kpis_and_recommendations`) |
+| 5 | Data-mining segmentation | `src/models.py` (Standardized K-Means + Silhouette selection) |
+| 6 | NLP pipeline (sentiment & topics) | `src/models.py` (VADER + TF-IDF/LogReg + NMF topics) |
+| 7 | Model quality evaluation | `src/models.py` (Accuracy, Macro-F1, Silhouette score) |
+| 8 | Integrate text with commercial KPIs | `src/analytics.py` (Revenue at Risk, Churn, CSAT correlation) |
+| 9 | Decision layer & recommendations | `src/analytics.py` + `main.py` |
+| 10 | Docs, workbook & automated tests | `README.md`, `notebooks/`, `tests/test_pipeline.py` |
+"""
         )
-        if st.button("Analyze Feedback Text"):
-            norm = normalize_text_surface(sample_input)
-            masked, red_counts = redact_pii_and_profanity(norm)
-            sia, sw, lem = _ensure_nltk_resources()
-            tokens = preprocess_text(masked, sw, lem)
-            vader_row = score_vader_sentiment([masked], sia).iloc[0]
 
-            ml_label = vader_row["vader_label"]
-            ml_conf = abs(vader_row["vader_compound"])
-            clf_path = MODELS_DIR / "sentiment_classifier.joblib"
-            if clf_path.exists():
-                clf = joblib.load(clf_path)
-                ml_label = str(clf.predict([masked])[0])
-                ml_conf = float(clf.predict_proba([masked]).max())
-
-            topic_label = "N/A"
-            topic_path = MODELS_DIR / "topic_model_nmf.joblib"
-            if topic_path.exists():
-                bundle = joblib.load(topic_path)
-                topic_tokens = _strip_topic_filler(tokens or masked)
-                vec = bundle["vectorizer"].transform([topic_tokens])
-                w = bundle["nmf_model"].transform(vec)
-                tid = int(w.argmax(axis=1)[0])
-                topic_label = bundle["topics_meta"][tid]["topic_label"]
-
-            c1, c2, c3, c4 = st.columns(4)
-            c1.metric("VADER Score (0-5)", f"{vader_row['sentiment_score_5pt']}/5")
-            c2.metric("ML Sentiment", f"{ml_label} ({ml_conf:.2f})")
-            c3.metric("Predicted Theme", topic_label)
-            c4.metric("PII Masked", sum(red_counts.values()))
-            st.markdown(f"**Sanitized Text:** `{masked}`")
-            st.markdown(f"**Lemmatized Tokens:** `{tokens}`")
-
-        st.markdown("---")
-        st.subheader("Step 8: Theme Intelligence x Commercial KPIs")
-        topic_matrix = pd.DataFrame(results["integration_summary"]["topic_commercial_matrix"])
-        st.dataframe(topic_matrix, width="stretch", hide_index=True)
-
-        col_l, col_r = st.columns(2)
-        with col_l:
-            fig_t = px.bar(
-                topic_matrix,
-                x="revenue_at_risk_usd",
-                y="topic_label",
-                orientation="h",
-                color="churn_rate_pct",
-                title="Revenue at Risk & Churn Rate by NLP Topic",
-            )
-            st.plotly_chart(fig_t, width="stretch")
-        with col_r:
-            kw_df = pd.DataFrame(nlp["top_keywords"])
-            fig_kw = px.bar(
-                kw_df.head(12),
-                x="count",
-                y="keyword",
-                orientation="h",
-                title="Top Preprocessed Keywords",
-            )
-            fig_kw.update_layout(yaxis={"categoryorder": "total ascending"})
-            st.plotly_chart(fig_kw, width="stretch")
-
-        st.markdown("**Discovered Topic Definitions (NMF)**")
-        st.dataframe(pd.DataFrame(nlp["topic_evaluation"]["topics"]), width="stretch", hide_index=True)
-
-    # ── 7. Model Evaluation & Docs ──────────────────────────────────────────
-    elif page == "📏 Model Evaluation & Docs":
-        ev = results["evaluation_summary"]
-        integ = results["integration_summary"]
-        st.subheader("Step 7: Model & Analytical Quality Evaluation")
-
-        sent_m = ev["sentiment_modeling"]
-        c1, c2, c3, c4 = st.columns(4)
-        c1.metric("ML Test Accuracy", f"{sent_m.get('ml_classifier_accuracy', 0):.3f}")
-        c2.metric("ML Test Macro-F1", f"{sent_m.get('ml_classifier_macro_f1', 0):.3f}")
-        c3.metric("5-Fold CV Macro-F1", f"{sent_m.get('cv_5fold_macro_f1_mean', 0):.3f}")
-        c4.metric("VADER Test Macro-F1", f"{sent_m.get('vader_baseline_macro_f1', 0):.3f}")
-
-        col1, col2 = st.columns(2)
-        with col1:
-            cm_img = FIGURES_DIR / "eval_sentiment_confusion_matrices.png"
-            if cm_img.exists():
-                st.image(str(cm_img), caption="Held-out Test Confusion Matrices: ML Classifier vs. VADER")
-        with col2:
-            k_img = FIGURES_DIR / "eval_clustering_k_selection.png"
-            if k_img.exists():
-                st.image(str(k_img), caption="K-Means Elbow & Silhouette Evaluation")
-
-        st.markdown("**Topic Modeling Quality (NMF vs. LDA)**")
-        st.json(ev["topic_modeling"])
-
-        st.markdown("**Step 8: Commercial Correlation with Voice Sentiment (VADER Compound)**")
-        st.json(integ["correlations_with_vader_compound"])
-        if integ.get("negative_vs_positive_churn_multiplier"):
-            st.warning(
-                f"Negative customer voices exhibit **{integ['negative_vs_positive_churn_multiplier']}x** "
-                f"higher churn rate than positive voices."
-            )
-
-        st.subheader("Step 10: Assumptions, Limitations & Reproducibility Evidence")
-        assumptions_path = DOCS_DIR / "ASSUMPTIONS_LIMITATIONS.md"
-        if assumptions_path.exists():
-            st.markdown(assumptions_path.read_text(encoding="utf-8"))
+        st.subheader("📖 Simple Glossary (All Technical Terms)")
+        glossary_df = pd.DataFrame(
+            [{"Term": k, "Simple Meaning": v} for k, v in GLOSSARY.items()]
+        )
+        st.dataframe(glossary_df, width="stretch", hide_index=True)
+        st.markdown("**Key Assumptions & Limitations:** Uses a seeded 1,200-row sample CSV for reproducibility (`RANDOM_SEED=42`), heuristic MRR risk weights (`35% / 65% / 100%`), and English-only VADER/NMF text modeling.")
 
 
 if __name__ == "__main__":
