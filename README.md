@@ -42,7 +42,7 @@ A clean, easy-to-understand Python platform implementing all **10 Recommended Te
 ### 1. Clone the repository & open the folder
 ```powershell
 git clone <your-repo-url>
-cd Python-Major-Project
+cd customer-voice-intelligence
 ```
 
 ### 2. Create and activate a virtual environment
