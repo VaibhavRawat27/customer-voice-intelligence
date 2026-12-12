@@ -1,4 +1,4 @@
-# 🎯 AI-Powered Customer Voice Intelligence & Business Decision Platform
+# AI-Powered Customer Voice Intelligence & Business Decision Platform
 
 **MSDS – Master of Science in Data Science | Major Project**
 
@@ -12,15 +12,15 @@ A clean, easy-to-understand Python platform implementing all **10 Recommended Te
 6. **NLP Pipeline** — preprocessing, VADER + TF-IDF/Logistic Regression sentiment & NMF topics (`src/models.py`)
 7. **Model Evaluation** — Accuracy, Macro-F1, and Silhouette Score (`src/models.py`)
 8. **Text + Commercial KPI Integration** — revenue at risk & churn by topic (`src/analytics.py`)
-9. **Decision Layer & Dashboard** — ranked recommendations, filterable data tables & clickable `ℹ️` plain-English popovers (`main.py`)
+9. **Decision Layer & Dashboard** — ranked recommendations, filterable data tables & hover tooltips (`main.py`)
 10. **Documentation, Workbook & Tests** — [MSDS_Customer_Voice_Intelligence_Workbook.ipynb](notebooks/MSDS_Customer_Voice_Intelligence_Workbook.ipynb) & `tests/test_pipeline.py`
 
 ---
 
-## 📁 Project Structure
+## Project Structure
 
 ```
-├── main.py                      # 4-tab Streamlit dashboard (with data tables & clickable ℹ️ glossary)
+├── main.py                      # 4-tab Streamlit dashboard (with data tables & glossary)
 ├── run_pipeline.py              # CLI runner for Steps 1–10
 ├── sql/schema.sql               # SQLite Star Schema (dim_customer, dim_channel, dim_topic, fact_feedback)
 ├── src/
@@ -37,7 +37,7 @@ A clean, easy-to-understand Python platform implementing all **10 Recommended Te
 
 ---
 
-## 🛠️ Setup Instructions
+## Setup Instructions
 
 ### 1. Clone the repository & open the folder
 ```powershell
@@ -71,7 +71,7 @@ python -c "import nltk; [nltk.download(p, quiet=True) for p in ('vader_lexicon',
 
 ---
 
-## 🚀 How to Run
+## How to Run
 
 ### 1. Run the 10-step analytical pipeline (CLI)
 Generates `data/customer_voice.csv`, `data/cleaned_voice.csv`, `data/warehouse.db`, and `artifacts/summary.json`:
@@ -98,12 +98,12 @@ Then open `http://localhost:8501` in your browser. Inside the dashboard you can:
 - Explore KPIs, charts, ranked recommendations, and the filterable **Processed Customer Voice Data Table** (**Tab 1**).
 - Test live feedback text, inspect NMF topics, K-Means segments, and model metrics (**Tab 2**).
 - Compare **Raw vs. Cleaned** data tables and run SQL queries on `data/warehouse.db` (**Tab 3**).
-- View the **10-step guide & plain-English glossary**, or click any **ℹ️** icon across the app (**Tab 4**).
+- View the **10-step guide & plain-English glossary**, or hover over any `?` tooltip across the app (**Tab 4**).
 - Optionally upload your own CSV (`feedback`, `feedback_text`, or `cleaned_feedback` column) using the uploader at the top.
 
 ---
 
-## 📌 Assumptions & Limitations
+## Assumptions & Limitations
 - Uses a deterministic 1,200-row sample CSV (`RANDOM_SEED=42`) with injected duplicates/PII/missing CSAT for reproducible demonstration; live CRM/support CSVs can be uploaded directly in the dashboard.
 - `revenue_at_risk_usd` uses transparent risk weights on MRR (`100%` if Negative + Churned, `65%` if Negative + SLA Breach, `35%` if Negative only).
 - NLP preprocessing and VADER lexicon assume English text.

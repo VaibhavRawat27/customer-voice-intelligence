@@ -12,7 +12,7 @@ from src.data_prep import WAREHOUSE_DB, mask_pii_and_profanity, query_warehouse
 from src.models import preprocess_text, score_vader
 from src.pipeline import run_pipeline
 
-st.set_page_config(page_title="Customer Voice Intelligence", page_icon="🎯", layout="wide")
+st.set_page_config(page_title="Customer Voice Intelligence", layout="wide")
 
 GLOSSARY = {
     "Avg Sentiment": "Average mood of all feedback from 0 to 5 (0 = very angry, 2.5 = neutral, 5 = very happy).",
@@ -36,21 +36,31 @@ GLOSSARY = {
 
 
 def header_with_info(title: str, term_key: str) -> None:
-    """Display a subheader with a clickable info icon explaining the term simply."""
-    c_title, c_info = st.columns([0.92, 0.08])
-    c_title.subheader(title)
-    with c_info:
-        with st.popover("ℹ️"):
-            st.markdown(f"**What does '{term_key}' mean?**")
-            st.write(GLOSSARY[term_key])
+    """Display a clean subheader with native hover help tooltip."""
+    st.subheader(title, help=GLOSSARY[term_key])
 
 
 def metric_with_info(col, label: str, value: str | int | float, term_key: str) -> None:
-    """Display a metric card with a clickable info icon right below it."""
-    with col:
-        st.metric(label, value, help=GLOSSARY[term_key])
-        with st.popover(f"ℹ️ {label}"):
-            st.write(GLOSSARY[term_key])
+    """Display a clean metric card with native hover help tooltip."""
+    col.metric(label, value, help=GLOSSARY[term_key])
+
+
+def _extract_selected_values(event, field_idx: int = 0) -> list[str]:
+    """Read selected customdata values from a Streamlit Plotly selection event or dict."""
+    if not event:
+        return []
+    selection = event.get("selection") if isinstance(event, dict) else getattr(event, "selection", None)
+    if not selection:
+        return []
+    points = selection.get("points", []) if isinstance(selection, dict) else getattr(selection, "points", [])
+    vals: list[str] = []
+    for pt in points:
+        cdata = pt.get("customdata")
+        if isinstance(cdata, (list, tuple)) and len(cdata) > field_idx:
+            vals.append(str(cdata[field_idx]))
+        elif pt.get("legendgroup"):
+            vals.append(str(pt["legendgroup"]))
+    return list(dict.fromkeys(vals))
 
 
 @st.cache_data(show_spinner="Running Customer Voice Intelligence pipeline...")
@@ -61,7 +71,14 @@ def load_results(uploaded_bytes: bytes | None = None, replace_default: bool = Tr
 
 def main() -> None:
     st.title("Customer Voice Intelligence & Decision Platform")
-    st.caption("MSDS Major Project | Click any ℹ️ icon next to a term to see what it means in simple words.")
+    st.caption("MSDS Major Project | Simple End-to-End Analytics, NLP, Segmentation & Recommendations")
+
+    if "chart_reset_id" not in st.session_state:
+        st.session_state.chart_reset_id = 0
+    if "chart_sentiments" not in st.session_state:
+        st.session_state.chart_sentiments = []
+    if "chart_themes" not in st.session_state:
+        st.session_state.chart_themes = []
 
     col_up, col_mode = st.columns([3, 2])
     with col_up:
@@ -87,81 +104,172 @@ def main() -> None:
 
     raw_df: pd.DataFrame = res["raw_df"]
     df: pd.DataFrame = res["df"]
-    kpis = res["kpis"]
 
     tab1, tab2, tab3, tab4 = st.tabs(
         [
-            "📊 Overview & Recommendations",
-            "🧠 Sentiment, Topics & Segments",
-            "🧹 Data Quality & Warehouse",
-            "📘 Project Guide",
+            "Overview & Recommendations",
+            "Sentiment, Topics & Segments",
+            "Data Quality & Warehouse",
+            "Project Guide",
         ]
     )
 
-    # ── Tab 1: Overview, KPIs, Recommendations & Active Data Table ──────────
+    # ── Tab 1: Overview, Dynamic Linked Charts, KPIs & Data Table ───────────
     with tab1:
+        rid = st.session_state.chart_reset_id
+        sel_sent = st.session_state.chart_sentiments
+        sel_theme = st.session_state.chart_themes
+
+        # Each chart responds to selections made on the OTHER chart
+        df_for_sent_chart = df[df["topic_label"].isin(sel_theme)] if sel_theme else df
+        df_for_theme_chart = df[df["sentiment_label"].isin(sel_sent)] if sel_sent else df
+
+        active_df = df.copy()
+        if sel_sent:
+            active_df = active_df[active_df["sentiment_label"].isin(sel_sent)]
+        if sel_theme:
+            active_df = active_df[active_df["topic_label"].isin(sel_theme)]
+
+        total_v = len(active_df)
+        avg_sent = round(float(active_df["vader_score_5pt"].mean()), 2) if total_v else 0.0
+        avg_csat = round(float(active_df["csat_score"].mean()), 2) if total_v else 0.0
+        churn_pct = round(float(active_df["churned_flag"].mean() * 100), 1) if total_v else 0.0
+        risk_usd = float(active_df["revenue_at_risk_usd"].sum()) if total_v else 0.0
+
         c1, c2, c3, c4, c5 = st.columns(5)
-        c1.metric("Total Voices", f"{kpis['total_records']:,}")
-        metric_with_info(c2, "Avg Sentiment", f"{kpis['avg_sentiment_5pt']} / 5", "Avg Sentiment")
-        metric_with_info(c3, "Avg CSAT", f"{kpis['avg_csat']} / 5", "Avg CSAT")
-        metric_with_info(c4, "Churn Rate", f"{kpis['churn_rate_pct']}%", "Churn Rate")
-        metric_with_info(c5, "Revenue at Risk", f"${kpis['revenue_at_risk_usd']:,.0f}", "Revenue at Risk")
+        c1.metric("Total Voices", f"{total_v:,}")
+        metric_with_info(c2, "Avg Sentiment", f"{avg_sent} / 5", "Avg Sentiment")
+        metric_with_info(c3, "Avg CSAT", f"{avg_csat} / 5", "Avg CSAT")
+        metric_with_info(c4, "Churn Rate", f"{churn_pct}%", "Churn Rate")
+        metric_with_info(c5, "Revenue at Risk", f"${risk_usd:,.0f}", "Revenue at Risk")
+
+        if sel_sent or sel_theme:
+            b1, b2 = st.columns([4, 1])
+            parts = []
+            if sel_sent:
+                parts.append(f"Sentiment: {', '.join(sel_sent)}")
+            if sel_theme:
+                parts.append(f"Theme: {', '.join(sel_theme)}")
+            b1.success(f"Active Chart Filter -> {' | '.join(parts)} ({total_v:,} records)")
+            if b2.button("Reset Chart Filters", width="stretch"):
+                st.session_state.chart_sentiments = []
+                st.session_state.chart_themes = []
+                st.session_state.chart_reset_id += 1
+                st.rerun()
+        else:
+            st.caption("Click any bar in either chart below to dynamically update KPIs, the other chart, recommendations, and the data table.")
 
         st.info(res["ai_summary"])
 
         col1, col2 = st.columns(2)
         with col1:
-            sent_counts = df["sentiment_label"].value_counts().reset_index()
-            sent_counts.columns = ["Sentiment", "Count"]
-            st.plotly_chart(
-                px.pie(
-                    sent_counts,
-                    names="Sentiment",
-                    values="Count",
-                    color="Sentiment",
-                    color_discrete_map={"Positive": "#2ca02c", "Neutral": "#7f7f7f", "Negative": "#d62728"},
-                    title="Sentiment Distribution",
-                ),
-                width="stretch",
+            sent_order = ["Positive", "Neutral", "Negative"]
+            sent_counts = (
+                df_for_sent_chart["sentiment_label"]
+                .value_counts()
+                .reindex(sent_order, fill_value=0)
+                .reset_index()
             )
-        with col2:
-            rec_df = pd.DataFrame(res["recommendations"])
-            st.plotly_chart(
-                px.bar(
-                    rec_df,
-                    x="revenue_at_risk_usd",
-                    y="theme",
-                    orientation="h",
-                    color="priority_tier",
-                    title="Revenue at Risk by Theme",
-                ),
+            sent_counts.columns = ["Sentiment", "Count"]
+            fig_sent = px.bar(
+                sent_counts,
+                x="Sentiment",
+                y="Count",
+                color="Sentiment",
+                custom_data=["Sentiment"],
+                color_discrete_map={"Positive": "#2ca02c", "Neutral": "#7f7f7f", "Negative": "#d62728"},
+                title="Sentiment Distribution (Click a bar to filter)",
+            )
+            fig_sent.update_layout(clickmode="event+select", showlegend=False)
+            if sel_sent:
+                for tr in fig_sent.data:
+                    tr.marker.opacity = 1.0 if tr.name in sel_sent else 0.35
+            sent_event = st.plotly_chart(
+                fig_sent,
+                key=f"sent_chart_{rid}",
+                on_select="rerun",
+                selection_mode="points",
                 width="stretch",
             )
 
-        header_with_info("🚀 Prioritised Business Recommendations", "Prioritised Recommendations")
+        with col2:
+            theme_agg = (
+                df_for_theme_chart.groupby("topic_label")
+                .agg(
+                    revenue_at_risk_usd=("revenue_at_risk_usd", "sum"),
+                    records=("record_id", "count"),
+                    avg_csat=("csat_score", "mean"),
+                )
+                .round(2)
+                .reset_index()
+                .sort_values("revenue_at_risk_usd", ascending=True)
+            )
+            theme_agg["Theme"] = theme_agg["topic_label"]
+            fig_theme = px.bar(
+                theme_agg,
+                x="revenue_at_risk_usd",
+                y="Theme",
+                orientation="h",
+                color="avg_csat",
+                custom_data=["Theme"],
+                hover_data=["records", "avg_csat"],
+                color_continuous_scale="RdYlGn",
+                title="Revenue at Risk by Theme (Click a bar to filter)",
+            )
+            fig_theme.update_layout(clickmode="event+select")
+            if sel_theme:
+                opacities = [1.0 if t in sel_theme else 0.35 for t in theme_agg["Theme"]]
+                fig_theme.update_traces(marker_opacity=opacities)
+            theme_event = st.plotly_chart(
+                fig_theme,
+                key=f"theme_chart_{rid}",
+                on_select="rerun",
+                selection_mode="points",
+                width="stretch",
+            )
+
+        # Sync new click selections into session state and rerun once to cross-update all views
+        new_sent = _extract_selected_values(sent_event)
+        new_theme = _extract_selected_values(theme_event)
+        if (new_sent and new_sent != sel_sent) or (new_theme and new_theme != sel_theme):
+            if new_sent:
+                st.session_state.chart_sentiments = new_sent
+            if new_theme:
+                st.session_state.chart_themes = new_theme
+            st.rerun()
+
+        rec_df = pd.DataFrame(res["recommendations"])
+        if sel_theme:
+            rec_df = rec_df[rec_df["theme"].isin(sel_theme)]
+
+        header_with_info("Prioritised Business Recommendations", "Prioritised Recommendations")
         st.dataframe(
             rec_df[["rank", "priority_tier", "theme", "negative_pct", "churn_pct", "revenue_at_risk_usd", "owner", "action"]],
             width="stretch",
             hide_index=True,
         )
 
-        for rec in res["recommendations"][:3]:
+        for rec in rec_df.head(3).to_dict(orient="records"):
             with st.expander(f"#{rec['rank']} [{rec['priority_tier']}] {rec['theme']} — ${rec['revenue_at_risk_usd']:,.0f} at risk"):
                 st.write(f"**Owner:** {rec['owner']}")
                 st.write(f"**Action:** {rec['action']}")
                 st.caption(f"Example voice: \"{rec['sample_quote']}\"")
 
-        st.subheader("📋 Processed Customer Voice Data Table")
+        st.subheader("Processed Customer Voice Data Table")
         f1, f2 = st.columns(2)
         sent_filter = f1.multiselect(
             "Filter by Sentiment",
             options=["Negative", "Neutral", "Positive"],
-            default=["Negative", "Neutral", "Positive"],
+            default=sel_sent if sel_sent else ["Negative", "Neutral", "Positive"],
         )
         topic_options = sorted(df["topic_label"].unique().tolist())
-        topic_filter = f2.multiselect("Filter by Topic", options=topic_options, default=topic_options)
+        topic_filter = f2.multiselect(
+            "Filter by Topic",
+            options=topic_options,
+            default=sel_theme if sel_theme else topic_options,
+        )
 
-        filtered_df = df[df["sentiment_label"].isin(sent_filter) & df["topic_label"].isin(topic_filter)]
+        filtered_df = active_df[active_df["sentiment_label"].isin(sent_filter) & active_df["topic_label"].isin(topic_filter)]
         display_cols = [
             "record_id",
             "customer_id",
@@ -184,7 +292,7 @@ def main() -> None:
             hide_index=True,
         )
 
-    # ── Tab 2: NLP Sentiment, Topics, Segments & Model Quality ──────────────
+    # ── Tab 2: NLP Sentiment, Topics, Dynamic Segments & Model Quality ──────
     with tab2:
         st.subheader("Test Live Feedback")
         user_text = st.text_input(
@@ -222,19 +330,49 @@ def main() -> None:
             metric_with_info(q3, f"Silhouette (k={seg_m['chosen_k']})", f"{seg_m['silhouette_score']:.3f}", "K-Means & Silhouette")
 
         with c_right:
-            header_with_info("Customer Segments (K-Means + 2D PCA)", "2D PCA")
-            st.plotly_chart(
-                px.scatter(
-                    df,
-                    x="pca_1",
-                    y="pca_2",
-                    color="segment_name",
-                    hover_data=["customer_tier", "csat_score", "sentiment_label"],
-                    title="Customer Segments (2D PCA)",
-                ),
+            header_with_info("Customer Segments (Click/Box-Select Points)", "2D PCA")
+            seg_key = f"seg_pca_{rid}"
+            fig_pca = px.scatter(
+                df,
+                x="pca_1",
+                y="pca_2",
+                color="segment_name",
+                custom_data=["record_id", "segment_name"],
+                hover_data=["customer_tier", "csat_score", "sentiment_label"],
+                title="Customer Segments (2D PCA — Click or drag box to filter)",
+            )
+            fig_pca.update_layout(clickmode="event+select")
+            seg_event = st.plotly_chart(
+                fig_pca,
+                key=seg_key,
+                on_select="rerun",
+                selection_mode=("points", "box", "lasso"),
                 width="stretch",
             )
-            st.dataframe(pd.DataFrame(res["by_segment"]), width="stretch", hide_index=True)
+            selected_ids = _extract_selected_values(seg_event, field_idx=0)
+            seg_filtered = df[df["record_id"].isin(selected_ids)] if selected_ids else df
+
+            if selected_ids:
+                st.success(f"Selected {len(seg_filtered):,} customer voices from chart")
+            seg_summary_df = (
+                seg_filtered.groupby("segment_name")
+                .agg(
+                    records=("record_id", "count"),
+                    avg_mrr=("monthly_revenue_usd", "mean"),
+                    avg_csat=("csat_score", "mean"),
+                    churn_pct=("churned_flag", lambda s: s.mean() * 100),
+                    revenue_at_risk=("revenue_at_risk_usd", "sum"),
+                )
+                .round(2)
+                .reset_index()
+            )
+            st.dataframe(seg_summary_df, width="stretch", hide_index=True)
+            if selected_ids:
+                st.dataframe(
+                    seg_filtered[["record_id", "segment_name", "customer_tier", "csat_score", "sentiment_label", "cleaned_feedback"]],
+                    width="stretch",
+                    hide_index=True,
+                )
 
     # ── Tab 3: Data Quality, Before/After Data Tables & Warehouse ───────────
     with tab3:
@@ -256,8 +394,6 @@ def main() -> None:
             header_with_info("Cleaned & Engineered Data Table", "SLA Breach")
             clean_cols = ["record_id", "customer_id", "csat_score", "word_count", "net_votes", "sla_breach", "cleaned_feedback"]
             st.dataframe(df[clean_cols].head(50), width="stretch", hide_index=True)
-            with st.popover("ℹ️ What is `net_votes`?"):
-                st.write(GLOSSARY["Net Votes"])
 
         header_with_info("SQLite Star-Schema Warehouse (`data/warehouse.db`)", "Star-Schema Warehouse")
         st.write("Table row counts:", res["warehouse_counts"])
@@ -292,7 +428,7 @@ def main() -> None:
 """
         )
 
-        st.subheader("📖 Simple Glossary (All Technical Terms)")
+        st.subheader("Simple Glossary (All Technical Terms)")
         glossary_df = pd.DataFrame(
             [{"Term": k, "Simple Meaning": v} for k, v in GLOSSARY.items()]
         )
