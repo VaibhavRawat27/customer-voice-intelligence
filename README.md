@@ -115,3 +115,11 @@ The interface is in `main.py`. The pipeline calls `src/data_prep.py` for cleanin
 - Uses a deterministic 1,200-row sample CSV (`RANDOM_SEED=42`) with injected duplicates/PII/missing CSAT for reproducible demonstration; live CRM/support CSVs can be uploaded directly in the dashboard.
 - `revenue_at_risk_usd` uses transparent risk weights on MRR (`100%` if Negative + Churned, `65%` if Negative + SLA Breach, `35%` if Negative only).
 - NLP preprocessing and VADER lexicon assume English text.
+
+## CSV upload sample
+
+Download **sample CSV** from the upload sidebar, or open [data/sample_upload.csv](data/sample_upload.csv).
+The file has just one column, `feedback_text`, with 12 example comments.
+Replace those comments with your own, keeping one comment per row.
+In Excel, save as **CSV UTF-8**, then upload and click **Analyse feedback**.
+No other columns are needed.
