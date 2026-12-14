@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import io
+from pathlib import Path
 import pandas as pd
 import plotly.express as px
 import streamlit as st
@@ -147,7 +148,13 @@ def main():
         uploaded = None
         if source == "Upload CSV":
             uploaded = st.file_uploader("Upload feedback", type=["csv"])
-            st.caption("Required column: feedback_text, feedback or cleaned_feedback.")
+            st.caption("Required: feedback_text column, with one English comment per row.")
+            st.download_button("Download sample CSV",
+                               (Path(__file__).parent / "data" / "sample_upload.csv").read_bytes(),
+                               "sample_feedback.csv", "text/csv")
+            with st.expander("CSV format"):
+                st.write("In Excel, type feedback_text in cell A1. Below it, put one customer comment in each row. Save as CSV UTF-8 and upload the file.")
+                st.caption("The sample has one column and 12 example comments. Replace the comments with your own.")
         else:
             st.caption("Synthetic data for demonstration.")
         run = st.button("Analyse feedback", type="primary",
@@ -186,7 +193,7 @@ def main():
             "The app crashes when I try to pay.",
             "Please add an option to export reports.",
         ]}), hide_index=True, use_container_width=True)
-        st.caption("Optional columns include channel, product_area, csat_score and monthly_revenue_usd.")
+        st.caption("Only this one column is needed. Download the sample CSV to get started.")
         return
     res = st.session_state.analysis
     active_bytes = uploaded.getvalue() if uploaded is not None else None
