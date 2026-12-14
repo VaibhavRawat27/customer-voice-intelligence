@@ -20,7 +20,7 @@ A clean, easy-to-understand Python platform implementing all **10 Recommended Te
 ## Project Structure
 
 ```
-├── main.py                      # 4-tab Streamlit dashboard (with data tables & glossary)
+├── main.py                      # Feedback analysis dashboard
 ├── run_pipeline.py              # CLI runner for Steps 1–10
 ├── sql/schema.sql               # SQLite Star Schema (dim_customer, dim_channel, dim_topic, fact_feedback)
 ├── src/
@@ -94,12 +94,20 @@ python scripts/build_workbook.py
 ```bash
 streamlit run main.py
 ```
-Then open `http://localhost:8501` in your browser. Inside the dashboard you can:
-- Explore KPIs, charts, ranked recommendations, and the filterable **Processed Customer Voice Data Table** (**Tab 1**).
-- Test live feedback text, inspect NMF topics, K-Means segments, and model metrics (**Tab 2**).
-- Compare **Raw vs. Cleaned** data tables and run SQL queries on `data/warehouse.db` (**Tab 3**).
-- View the **10-step guide & plain-English glossary**, or hover over any `?` tooltip across the app (**Tab 4**).
-- Optionally upload your own CSV (`feedback`, `feedback_text`, or `cleaned_feedback` column) using the uploader at the top.
+Then open `http://localhost:8501` in your browser.
+
+The app is a feedback analysis tool:
+
+- Upload a CSV in the sidebar, or select synthetic Sample data, then click **Analyse feedback**.
+- **Dashboard** shows sentiment, topics and prioritised business recommendations with supporting comments.
+- **Feedback explorer** lets you filter, search and download matching comments.
+- **Analyse a comment** predicts sentiment and topic for a new sentence.
+- **Download report** exports a plain-text summary and recommended actions.
+- Optional **Analysis details** contains model metrics and cleaning statistics.
+
+Results remain attached to the active dataset until another analysis succeeds. Uploads need a `feedback_text`, `feedback` or `cleaned_feedback` column. Missing business fields use defaults, so they should not be interpreted as real commercial evidence.
+
+The interface is in `main.py`. The pipeline calls `src/data_prep.py` for cleaning, `src/models.py` for modelling and `src/analytics.py` for business measures and recommendations.
 
 ---
 
