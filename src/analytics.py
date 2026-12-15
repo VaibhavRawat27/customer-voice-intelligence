@@ -8,12 +8,37 @@ import numpy as np
 import pandas as pd
 
 ACTION_PLAYBOOK = {
-    "Billing & Pricing": ("Finance & Billing", "Fix duplicate invoicing and send clear overage alerts before billing."),
-    "Platform Reliability": ("Engineering / SRE", "Optimize peak-hour queries, prevent 502 timeouts, and stabilize mobile releases."),
-    "Support & SLA": ("Customer Support", "Route Enterprise/Pro tickets under 4h SLA and auto-escalate stalled cases at 18h."),
-    "UX & Onboarding": ("Product & Design", "Fix Safari export bugs, preserve workspace filters, and simplify onboarding."),
-    "Account & Security": ("Security & Success", "Send automated SSO certificate expiry alerts and simplify role permissions."),
+    "Billing & Pricing": ("Billing", "Compare reported charges with invoices and check for duplicate payments."),
+    "Platform Reliability": ("Engineering", "Reproduce the reported failures and check the error logs."),
+    "Support & SLA": ("Customer Support", "Review delayed replies and follow up on unresolved tickets."),
+    "UX & Onboarding": ("Product & Design", "Walk through the steps customers found confusing and simplify them."),
+    "Account & Security": ("Account Support", "Check reported sign-in and account access problems."),
 }
+
+
+def complaint_summary(df: pd.DataFrame) -> list[dict[str, Any]]:
+    """Rank topics by negative comment count, breaking ties by negative share."""
+    issues = []
+    for topic, group in df.groupby("topic_label"):
+        negative = group[group["sentiment_label"] == "Negative"]
+        if negative.empty:
+            continue
+        ratings = group["submitted_rating"].dropna()
+        team, action = ACTION_PLAYBOOK.get(
+            topic.split(" (")[0], ("Customer Support", "Read the comments and check which problem keeps recurring.")
+        )
+        issues.append({
+            "topic": topic,
+            "negative": len(negative),
+            "total": len(group),
+            "share": len(negative) / len(group),
+            "rating": float(ratings.mean()) if len(ratings) else None,
+            "rating_count": len(ratings),
+            "example": negative["cleaned_feedback"].iloc[0],
+            "team": team,
+            "action": action,
+        })
+    return sorted(issues, key=lambda issue: (-issue["negative"], -issue["share"]))
 
 
 def compute_kpis_and_recommendations(df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any]]:
@@ -154,3 +179,14 @@ def compute_kpis_and_recommendations(df: pd.DataFrame) -> tuple[pd.DataFrame, di
         "ai_summary": ai_summary,
     }
     return out, summary
+
+
+def sentiment_breakdown(df: pd.DataFrame, column: str) -> pd.DataFrame:
+    counts = pd.crosstab(df[column], df["sentiment_label"]).reindex(
+        columns=["Positive", "Neutral", "Negative"], fill_value=0
+    )
+    totals = counts.sum(axis=1)
+    rates = counts.div(totals, axis=0).mul(100).round(1)
+    rates["Comments"] = totals
+    rates["Negative count"] = counts["Negative"]
+    return rates

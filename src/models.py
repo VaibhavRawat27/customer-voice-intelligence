@@ -14,7 +14,7 @@ from sklearn.cluster import KMeans
 from sklearn.decomposition import NMF, PCA
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.linear_model import LogisticRegression
-from sklearn.metrics import accuracy_score, f1_score, silhouette_score
+from sklearn.metrics import accuracy_score, f1_score, precision_score, recall_score, silhouette_score
 from sklearn.model_selection import train_test_split
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
@@ -102,8 +102,10 @@ def run_nlp_and_segmentation(df: pd.DataFrame, n_topics: int = 5) -> tuple[pd.Da
 
     # 2. Supervised ML Sentiment Classifier (TF-IDF + LogisticRegression)
     sentiment_metrics: dict[str, Any] = {}
-    if "reference_sentiment" in out.columns and out["reference_sentiment"].notna().sum() >= 60:
-        labeled = out[out["reference_sentiment"].isin(["Positive", "Neutral", "Negative"])]
+    labels = out.get("reference_sentiment", pd.Series(index=out.index, dtype=str))
+    labeled = out[labels.isin(["Positive", "Neutral", "Negative"])]
+    sizes = labeled["reference_sentiment"].value_counts() if len(labeled) else {}
+    if len(labeled) >= 60 and len(sizes) >= 2 and min(sizes.values) >= 5:
         X_tr, X_te, y_tr, y_te, _, idx_te = train_test_split(
             labeled["cleaned_feedback"],
             labeled["reference_sentiment"],
@@ -122,12 +124,12 @@ def run_nlp_and_segmentation(df: pd.DataFrame, n_topics: int = 5) -> tuple[pd.Da
         y_pred = clf.predict(X_te)
         vader_te = out.loc[idx_te, "sentiment_label"]
 
-        sentiment_metrics = {
-            "ml_accuracy": round(float(accuracy_score(y_te, y_pred)), 4),
-            "ml_macro_f1": round(float(f1_score(y_te, y_pred, average="macro")), 4),
-            "vader_accuracy": round(float(accuracy_score(y_te, vader_te)), 4),
-            "vader_macro_f1": round(float(f1_score(y_te, vader_te, average="macro")), 4),
-        }
+        sentiment_metrics["test_rows"] = len(y_te)
+        for key, predictions in (("ml", y_pred), ("vader", vader_te)):
+            sentiment_metrics[f"{key}_accuracy"] = round(float(accuracy_score(y_te, predictions)), 4)
+            for metric, fn in (("precision", precision_score), ("recall", recall_score), ("f1", f1_score)):
+                value = fn(y_te, predictions, average="macro", zero_division=0)
+                sentiment_metrics[f"{key}_macro_{metric}"] = round(float(value), 4)
         out["ml_sentiment_label"] = clf.predict(out["cleaned_feedback"])
     else:
         clf = None
@@ -138,7 +140,12 @@ def run_nlp_and_segmentation(df: pd.DataFrame, n_topics: int = 5) -> tuple[pd.Da
     effective_min_df = 1 if len(corpus) < 20 else 2
     effective_max_df = 1.0 if len(corpus) < 10 else 0.80
     vec = TfidfVectorizer(max_features=1000, min_df=effective_min_df, max_df=effective_max_df, sublinear_tf=True)
-    tfidf_mat = vec.fit_transform(corpus)
+    try:
+        tfidf_mat = vec.fit_transform(corpus)
+    except ValueError:
+        # Small or repetitive uploads can lose every word to frequency limits.
+        vec.set_params(min_df=1, max_df=1.0)
+        tfidf_mat = vec.fit_transform(corpus)
     feat_names = np.array(vec.get_feature_names_out())
 
     k_topics = max(1, min(n_topics, tfidf_mat.shape[0], tfidf_mat.shape[1]))

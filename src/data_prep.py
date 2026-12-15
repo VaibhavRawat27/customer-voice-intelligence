@@ -164,7 +164,7 @@ def _normalize_uploaded_df(custom_df: pd.DataFrame) -> pd.DataFrame:
         {
             "record_id": custom_df["record_id"] if "record_id" in custom_df.columns else [f"UPL-{i+1:04d}" for i in range(n)],
             "customer_id": custom_df["customer_id"] if "customer_id" in custom_df.columns else [f"UPL-C-{i+1:04d}" for i in range(n)],
-            "timestamp": custom_df["timestamp"] if "timestamp" in custom_df.columns else pd.Timestamp.now().strftime("%Y-%m-%d %H:%M:%S"),
+            "timestamp": custom_df["timestamp"] if "timestamp" in custom_df.columns else None,
             "channel": custom_df["channel"] if "channel" in custom_df.columns else "Uploaded CSV",
             "product_area": custom_df["product_area"] if "product_area" in custom_df.columns else "General",
             "customer_tier": custom_df["customer_tier"] if "customer_tier" in custom_df.columns else "Standard",
@@ -213,7 +213,7 @@ def mask_pii_and_profanity(text: str) -> tuple[str, int]:
     return cleaned, count
 
 
-def profile_and_clean(raw_df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any]]:
+def profile_and_clean(raw_df: pd.DataFrame, *, persist: bool = True) -> tuple[pd.DataFrame, dict[str, Any]]:
     """Steps 1-3: Profile raw data, clean anomalies, mask PII, and engineer features."""
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     df = raw_df.copy()
@@ -236,15 +236,22 @@ def profile_and_clean(raw_df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any
     pii_masked_total = int(sum(p[1] for p in masked_pairs))
 
     df = df[df["cleaned_feedback"].str.len() > 0].copy()
+    profile["empty_removed"] = len(raw_df) - len(df)
+    profile["duplicates_removed"] = int(df.duplicated("record_id").sum())
     df = df.drop_duplicates(subset=["record_id"], keep="first").reset_index(drop=True)
 
     # Fix timestamps and numerics
-    ts = pd.to_datetime(df["timestamp"], errors="coerce").fillna(pd.Timestamp("2026-06-01"))
+    dates = pd.to_datetime(df["timestamp"], format="mixed", errors="coerce", utc=True)
+    df["submitted_month"] = dates.dt.strftime("%Y-%m")
+    ts = dates.fillna(pd.Timestamp("2026-06-01", tz="UTC"))
     df["timestamp"] = ts.dt.strftime("%Y-%m-%d %H:%M:%S")
     df["month"] = ts.dt.strftime("%Y-%m")
 
     csat = pd.to_numeric(df["csat_score"], errors="coerce")
     csat = csat.mask((csat < 1.0) | (csat > 5.0))
+    # Keep submitted ratings separate from the filled values used for modelling.
+    df["submitted_rating"] = csat
+    df["channel"] = df["channel"].fillna("").astype(str).str.strip().replace("", "Unknown")
     df["csat_score"] = csat.fillna(csat.median() if csat.notna().any() else 3.0).round(2)
 
     df["monthly_revenue_usd"] = pd.to_numeric(df["monthly_revenue_usd"], errors="coerce").fillna(0.0).clip(lower=0.0)
@@ -268,7 +275,8 @@ def profile_and_clean(raw_df: pd.DataFrame) -> tuple[pd.DataFrame, dict[str, Any
         "completeness_pct": round(float(df[["record_id", "cleaned_feedback", "csat_score"]].notna().mean().mean() * 100), 2),
     }
 
-    df.to_csv(CLEAN_CSV, index=False)
+    if persist:
+        df.to_csv(CLEAN_CSV, index=False)
     return df, dq_summary
 
 
