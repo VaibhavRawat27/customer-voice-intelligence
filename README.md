@@ -2,7 +2,22 @@
 
 **MSDS – Master of Science in Data Science | Major Project**
 
-A clean, easy-to-understand Python platform implementing all **10 Recommended Technical Workflow** steps:
+## What problem does this solve?
+
+Customer comments arrive through different channels. A manager needs to know which issues come up most often, see what customers actually said and decide who should follow up.
+
+### Quick demonstration
+
+1. Run `streamlit run main.py` after setup. The synthetic sample opens automatically.
+2. Find the first topic on the dashboard. Topics with more negative comments come first. When counts tie, the higher negative percentage wins. A topic with 6 negative comments out of 20 ranks ahead of one with 3 out of 4.
+3. In **Feedback explorer**, select **Negative**, choose the topic and filter by source. Read several comments to check whether the suggested action fits.
+4. Download the report. After a change, compare the negative percentage for the same topic and source over similar periods. Check that the automatically generated topics still cover the same issue.
+
+For your own CSV, `feedback_text` is enough. Add `channel` to filter by source and `csat_score` to show satisfaction. Topic averages use all valid ratings from 1 to 5 for that topic. Each comment counts once, so one customer can contribute several comments.
+
+The dashboard and text report use complaint counts. The separate pipeline JSON retains the advanced priority score based on revenue risk, churn and sentiment. Missing commercial data can make that score misleading.
+
+## Technical workflow
 
 1. **Ingest & Profile** customer voice data (`src/data_prep.py`)
 2. **Clean & Validate** text, PII (emails/phones/profanity), duplicates & CSAT (`src/data_prep.py`)
@@ -99,11 +114,13 @@ Then open `http://localhost:8501` in your browser.
 The app is a feedback analysis tool:
 
 - Upload a CSV in the sidebar, or select synthetic Sample data, then click **Analyse feedback**.
-- **Dashboard** shows sentiment, topics and prioritised business recommendations with supporting comments.
+- **Overview** shows sentiment, topics and prioritised business recommendations with supporting comments.
+- **Insights** compares monthly sentiment using valid `timestamp` dates (YYYY-MM-DD), compares sources using `channel` and shows common words in negative feedback.
 - **Feedback explorer** lets you filter, search and download matching comments.
 - **Analyse a comment** predicts sentiment and topic for a new sentence.
-- **Download report** exports a plain-text summary and recommended actions.
-- Optional **Analysis details** contains model metrics and cleaning statistics.
+- **Download PDF report** saves a one-page summary of the active dataset. The text report includes all ranked issues. Both include example comments, so review them before sharing.
+- **Data & model quality** explains row removals and compares accuracy, macro precision, recall and F1 on a held-out 20% split. Include at least 60 valid `reference_sentiment` labels across two or more of Positive, Neutral and Negative, with five or more examples per included class.
+- Dashboard analysis runs in memory. Run `python run_pipeline.py` to refresh the warehouse and summary files.
 
 Results remain attached to the active dataset until another analysis succeeds. Uploads need a `feedback_text`, `feedback` or `cleaned_feedback` column. Missing business fields use defaults, so they should not be interpreted as real commercial evidence.
 
